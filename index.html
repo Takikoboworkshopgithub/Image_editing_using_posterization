@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Advanced Hand‑Drawn Filter</title>
+    <style>
+      body {
+        font-family: 'Helvetica Neue', Arial, sans-serif;
+        margin: 0;
+        padding: 20px;
+        background: #1a1a1a;
+        color: #ddd;
+      }
+      h2 {
+        text-align: center;
+        color: #fff;
+        margin-bottom: 20px;
+      }
+      #container {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 20px;
+      }
+      .canvas-wrapper {
+        flex: 1;
+        min-width: 300px;
+        max-width: 600px;
+        text-align: center;
+      }
+      canvas {
+        width: 100%;
+        height: auto;
+        background: #000;
+        border-radius: 8px;
+        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5);
+      }
+
+      .controls {
+        width: 280px;
+        background: #2a2a2a;
+        padding: 20px;
+        border-radius: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 15px;
+        align-self: flex-start;
+      }
+      .control-group {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      label {
+        font-size: 12px;
+        color: #bbb;
+        text-transform: uppercase;
+        letter-spacing: 1px;
+      }
+      input[type='range'] {
+        width: 100%;
+        cursor: pointer;
+      }
+
+      .file-input-wrapper {
+        text-align: center;
+        margin-bottom: 20px;
+      }
+      input[type='file'] {
+        color: #888;
+      }
+
+      button {
+        padding: 12px;
+        font-size: 14px;
+        font-weight: bold;
+        border: none;
+        border-radius: 6px;
+        background: #4a90e2;
+        color: white;
+        cursor: pointer;
+        transition: background 0.2s;
+      }
+      button:hover {
+        background: #357abd;
+      }
+      .label-val {
+        float: right;
+        color: #4a90e2;
+      }
+    </style>
+  </head>
+  <body>
+    <h2>Advanced Hand‑Drawn Filter</h2>
+
+    <div class="file-input-wrapper">
+      <input type="file" id="fileInput" accept="image/*" />
+    </div>
+
+    <div id="container">
+      <div class="canvas-wrapper">
+        <p>Original</p>
+        <canvas id="src"></canvas>
+      </div>
+
+      <div class="controls">
+        <div class="control-group">
+          <label>輪郭線の太さ <span class="label-val" id="val-edge">2</span></label>
+          <input type="range" id="edge" min="0" max="10" step="0.1" value="2" />
+        </div>
+        <div class="control-group">
+          <label>色の単純化 (Poster) <span class="label-val" id="val-poster">4</span></label>
+          <input type="range" id="poster" min="2" max="12" value="4" />
+        </div>
+        <div class="control-group">
+          <label>明るさ補正 <span class="label-val" id="val-bright">1.0</span></label>
+          <input type="range" id="bright" min="0.5" max="2.0" step="0.1" value="1.0" />
+        </div>
+        <div class="control-group">
+          <label>彩度 <span class="label-val" id="val-sat">1.0</span></label>
+          <input type="range" id="sat" min="0" max="2.0" step="0.1" value="1.0" />
+        </div>
+        <button id="save">画像を保存する</button>
+      </div>
+
+      <div class="canvas-wrapper">
+        <p>Filtered</p>
+        <canvas id="dst"></canvas>
+      </div>
+    </div>
+
+    <script>
+      const srcC = document.getElementById('src');
+      const dstC = document.getElementById('dst');
+      const sctx = srcC.getContext('2d', { willReadFrequently: true });
+      const dctx = dstC.getContext('2d');
+
+      let img = null;
+      let isRendering = false;
+
+      fileInput.onchange = (e) => {
+        const f = e.target.files[0];
+        if (!f) return;
+        const i = new Image();
+        i.onload = () => {
+          img = i;
+          // 長辺を最大1200pxに制限（パフォーマンス維持のため）
+          const maxDim = 1200;
+          let w = i.width;
+          let h = i.height;
+          if (w > maxDim || h > maxDim) {
+            const scale = maxDim / Math.max(w, h);
+            w *= scale;
+            h *= scale;
+          }
+          srcC.width = dstC.width = w;
+          srcC.height = dstC.height = h;
+          render();
+        };
+        i.src = URL.createObjectURL(f);
+      };
+
+      function render() {
+        if (!img || isRendering) return;
+        isRendering = true;
+
+        requestAnimationFrame(() => {
+          sctx.drawImage(img, 0, 0, srcC.width, srcC.height);
+          const id = sctx.getImageData(0, 0, srcC.width, srcC.height);
+          const data = id.data;
+          const output = dctx.createImageData(srcC.width, srcC.height);
+          const oData = output.data;
+
+          const edgeMult = parseFloat(document.getElementById('edge').value);
+          const poster = parseInt(document.getElementById('poster').value);
+          const bright = parseFloat(document.getElementById('bright').value);
+          const sat = parseFloat(document.getElementById('sat').value);
+
+          const w = srcC.width;
+          const h = srcC.height;
+
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+              const i = (y * w + x) * 4;
+
+              // --- 1. 色調補正とポスタリゼーション ---
+              let r = data[i],
+                g = data[i + 1],
+                b = data[i + 2];
+
+              // 彩度調整
+              const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+              r = gray + (r - gray) * sat;
+              g = gray + (g - gray) * sat;
+              b = gray + (b - gray) * sat;
+
+              // 明るさ & ポスタリゼーション
+              r = (Math.round(((r * bright) / 255) * (poster - 1)) / (poster - 1)) * 255;
+              g = (Math.round(((g * bright) / 255) * (poster - 1)) / (poster - 1)) * 255;
+              b = (Math.round(((b * bright) / 255) * (poster - 1)) / (poster - 1)) * 255;
+
+              // --- 2. エッジ検出（輝度勾配） ---
+              let edge = 0;
+              if (x > 0 && y > 0 && x < w - 1 && y < h - 1) {
+                const lum = (idx) => data[idx] * 0.299 + data[idx + 1] * 0.587 + data[idx + 2] * 0.114;
+                const iL = i - 4,
+                  iR = i + 4;
+                const iU = i - w * 4,
+                  iD = i + w * 4;
+                // 水平・垂直の輝度差を合計（エッジ強度）
+                edge = Math.abs(lum(iL) - lum(iR)) + Math.abs(lum(iU) - lum(iD));
+              }
+
+              // --- 3. 線マスク生成（ここが重要！） ---
+              // エッジ強度にスライダーの値を掛け、ポスタリゼーション（階調化）を適用
+              let m = Math.min(255, edge * edgeMult);
+              m = (Math.round((m / 255) * (poster - 1)) / (poster - 1)) * 255;
+
+              // マスクを反転（0が黒い線、1が白い紙のイメージ）
+              const mask = 1 - m / 255;
+
+              // --- 4. 合成（乗算） ---
+              // 補正された色(r, g, b)にマスクを掛ける
+              oData[i] = r * mask;
+              oData[i + 1] = g * mask;
+              oData[i + 2] = b * mask;
+              oData[i + 3] = 255;
+            }
+          }
+          dctx.putImageData(output, 0, 0);
+          isRendering = false;
+        });
+      }
+
+      // UI連動
+      ['edge', 'poster', 'bright', 'sat'].forEach((id) => {
+        const el = document.getElementById(id);
+        el.addEventListener('input', () => {
+          document.getElementById(`val-${id}`).textContent = el.value;
+          render();
+        });
+      });
+
+      save.onclick = () => {
+        const a = document.createElement('a');
+        a.download = 'hand_drawn_art.png';
+        a.href = dstC.toDataURL('image/png');
+        a.click();
+      };
+    </script>
+  </body>
+</html>
